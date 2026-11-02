@@ -105,6 +105,8 @@ type AppAdminHandlerDeps struct {
 	ServerRepo       domain.ServerRepository
 	CustomDomainRepo domain.CustomDomainRepository
 	EnvVarRepo       domain.EnvVarRepository
+	AppService       *service.AppService
+	AuditService     *service.AuditService
 	Engine           *engine.Engine
 	AgentClient      *agentclient.AgentClient
 	Config           *config.Config
@@ -116,12 +118,14 @@ func ProvideAppAdminHandler(deps AppAdminHandlerDeps) *handler.AppAdminHandler {
 		AppRepo:          deps.AppRepo,
 		ServerRepo:       deps.ServerRepo,
 		CustomDomainRepo: deps.CustomDomainRepo,
-		EnvVarRepo:       deps.EnvVarRepo,
-		Engine:           deps.Engine,
-		AgentClient:      deps.AgentClient,
-		AgentPort:        deps.Config.GRPC.AgentPort,
-		DataDir:          deps.Config.Deploy.DataDir,
-		Logger:           deps.Logger,
+		EnvVarRepo:        deps.EnvVarRepo,
+		AppService:        deps.AppService,
+		AuditService:      deps.AuditService,
+		Engine:            deps.Engine,
+		AgentClient:       deps.AgentClient,
+		AgentPort:         deps.Config.GRPC.AgentPort,
+		DataDir:            deps.Config.Deploy.DataDir,
+		Logger:            deps.Logger,
 	})
 }
 
@@ -171,19 +175,25 @@ func ProvideContainerHealthHandler(
 
 func ProvideContainerHandler(
 	eng *engine.Engine,
+	appRepo domain.AppRepository,
 	serverRepo domain.ServerRepository,
 	agentClient *agentclient.AgentClient,
+	appService *service.AppService,
+	auditService *service.AuditService,
 	cfg *config.Config,
 	logger *slog.Logger,
 	sseHandler *handler.SSEHandler,
 ) *handler.ContainerHandler {
 	return handler.NewContainerHandler(handler.ContainerHandlerConfig{
-		Docker:      eng.Docker(),
-		AgentClient: agentClient,
-		ServerRepo:  serverRepo,
-		AgentPort:   cfg.GRPC.AgentPort,
-		Logger:      logger,
-		SSEHandler:  sseHandler,
+		Docker:       eng.Docker(),
+		AgentClient:  agentClient,
+		ServerRepo:   serverRepo,
+		AppRepo:      appRepo,
+		AppService:   appService,
+		AuditService: auditService,
+		AgentPort:    cfg.GRPC.AgentPort,
+		Logger:       logger,
+		SSEHandler:   sseHandler,
 	})
 }
 

@@ -75,10 +75,13 @@ export function useRestartContainer() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    // Restart now queues a deployment for the app that owns the container; it
+    // is not a synchronous process restart, so deployment data must refresh.
     mutationFn: ({ id, serverId }: ContainerActionInput) =>
       api.containers.restart(id, serverId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["containers"] });
+      queryClient.invalidateQueries({ queryKey: ["deployments"] });
     },
   });
 }

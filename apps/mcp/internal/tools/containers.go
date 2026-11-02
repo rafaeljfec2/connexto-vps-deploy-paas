@@ -98,7 +98,7 @@ func RegisterContainers(srv *mcp.Server, deps toolkit.Deps) {
 
 	registerContainerLifecycleAction(srv, deps, "containers_start", "start", "Start a stopped container by ID. Requires scope 'containers:write'.")
 	registerContainerLifecycleAction(srv, deps, "containers_stop", "stop", "Stop a running container by ID. Requires scope 'containers:write'.")
-	registerContainerLifecycleAction(srv, deps, "containers_restart", "restart", "Restart a container by ID. Requires scope 'containers:write'.")
+	registerContainerLifecycleAction(srv, deps, "containers_restart", "restart", "Queue a real deployment for the FlowDeploy app that owns this container: syncs the configured branch, rebuilds the image, and replaces the container with the latest saved environment variables. Requires scope 'deploy'. Asynchronous: returns a pending deployment that may take time; track it via the deployments endpoints.")
 	registerContainerLifecycleAction(srv, deps, "containers_healthcheck", "healthcheck", "Run the container's healthcheck on demand and return the result. Requires scope 'containers:write'.")
 }
 

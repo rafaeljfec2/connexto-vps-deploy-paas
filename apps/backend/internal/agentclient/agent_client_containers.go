@@ -113,24 +113,6 @@ func (c *AgentClient) GetContainerStats(ctx context.Context, host string, port i
 	}
 }
 
-func (c *AgentClient) RestartContainer(ctx context.Context, host string, port int, containerID string) error {
-	cl, release, err := c.client(host, port)
-	if err != nil {
-		return err
-	}
-	defer release()
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-	resp, err := cl.RestartContainer(ctx, &pb.RestartContainerRequest{ContainerId: containerID})
-	if err != nil {
-		return fmt.Errorf("restart container: %w", err)
-	}
-	if !resp.Success {
-		return fmt.Errorf("restart container failed: %s", resp.Message)
-	}
-	return nil
-}
-
 func (c *AgentClient) StopContainer(ctx context.Context, host string, port int, containerID string) error {
 	cl, release, err := c.client(host, port)
 	if err != nil {

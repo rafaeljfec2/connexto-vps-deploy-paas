@@ -72,11 +72,10 @@ export const deploymentsApi = {
 };
 
 export const containerApi = {
-  restart: (appId: string): Promise<ContainerActionResult> =>
-    fetchApi<ContainerActionResult>(
-      `${API_BASE}/apps/${appId}/container/restart`,
-      { method: "POST" },
-    ),
+  restart: (appId: string): Promise<Deployment> =>
+    fetchApi<Deployment>(`${API_BASE}/apps/${appId}/container/restart`, {
+      method: "POST",
+    }),
 
   stop: (appId: string): Promise<ContainerActionResult> =>
     fetchApi<ContainerActionResult>(

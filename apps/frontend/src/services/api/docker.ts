@@ -1,4 +1,9 @@
-import type { Container, ContainerLogs, CreateContainerInput } from "@/types";
+import type {
+  Container,
+  ContainerLogs,
+  CreateContainerInput,
+  Deployment,
+} from "@/types";
 import {
   API_BASE,
   API_URL,
@@ -113,11 +118,8 @@ export const containersApi = {
       { method: "POST" },
     ),
 
-  restart: (
-    id: string,
-    serverId?: string,
-  ): Promise<{ message: string; id: string }> =>
-    fetchApi<{ message: string; id: string }>(
+  restart: (id: string, serverId?: string): Promise<Deployment> =>
+    fetchApi<Deployment>(
       buildUrl(`${API_BASE}/containers/${id}/restart`, { serverId }),
       { method: "POST" },
     ),

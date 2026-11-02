@@ -19,5 +19,9 @@ const (
 	MsgServerNotFound       = "Server not found"
 	MsgFailedPruneImages    = "Failed to prune images"
 
+	// AuditSourceContainerRestart marks deploy-start audit events emitted by
+	// the container-restart deploy path.
+	AuditSourceContainerRestart = "container_restart"
+
 	DateTimeFormatISO8601 = "2006-01-02T15:04:05Z"
 )

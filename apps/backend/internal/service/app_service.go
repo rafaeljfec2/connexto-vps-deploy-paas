@@ -354,12 +354,37 @@ func (s *AppService) ListDeployments(appID string) ([]domain.Deployment, error) 
 	return deployments, nil
 }
 
+// ContainerRestartCommitMessage is the fixed commit-message marker recorded on
+// deployments queued by a container-restart request. Operational queries and
+// alerts for restart-triggered deployments depend on this exact value; do not
+// change it without updating the documented monitoring queries.
+const ContainerRestartCommitMessage = "Container restart deploy triggered"
+
 func (s *AppService) TriggerDeploy(appID string, commitSHA string) (*domain.Deployment, error) {
-	app, err := s.appRepo.FindByID(appID)
-	if err != nil {
+	if _, err := s.appRepo.FindByID(appID); err != nil {
 		return nil, err
 	}
 
+	if commitSHA == "" {
+		commitSHA = "HEAD"
+	}
+
+	return s.createDeployment(appID, commitSHA, "Manual deploy triggered")
+}
+
+// TriggerContainerRestartDeploy queues a manual deployment for a
+// container-restart request: the app's configured branch at HEAD. It shares
+// TriggerDeploy's pending-deployment conflict behavior but records the fixed
+// commit-message marker that attributes the deployment to a container restart.
+func (s *AppService) TriggerContainerRestartDeploy(appID string) (*domain.Deployment, error) {
+	if _, err := s.appRepo.FindByID(appID); err != nil {
+		return nil, err
+	}
+
+	return s.createDeployment(appID, "HEAD", ContainerRestartCommitMessage)
+}
+
+func (s *AppService) createDeployment(appID, commitSHA, commitMessage string) (*domain.Deployment, error) {
 	pending, err := s.deploymentRepo.FindPendingByAppID(appID)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return nil, err
@@ -368,17 +393,11 @@ func (s *AppService) TriggerDeploy(appID string, commitSHA string) (*domain.Depl
 		return nil, domain.ErrDeployInProgress
 	}
 
-	if commitSHA == "" {
-		commitSHA = "HEAD"
-	}
-
-	input := domain.CreateDeploymentInput{
-		AppID:         app.ID,
+	deployment, err := s.deploymentRepo.Create(domain.CreateDeploymentInput{
+		AppID:         appID,
 		CommitSHA:     commitSHA,
-		CommitMessage: "Manual deploy triggered",
-	}
-
-	deployment, err := s.deploymentRepo.Create(input)
+		CommitMessage: commitMessage,
+	})
 	if err != nil {
 		return nil, err
 	}

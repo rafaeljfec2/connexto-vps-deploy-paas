@@ -13,6 +13,7 @@ import (
 	"github.com/paasdeploy/backend/internal/domain"
 	"github.com/paasdeploy/backend/internal/middleware"
 	"github.com/paasdeploy/backend/internal/response"
+	"github.com/paasdeploy/backend/internal/service"
 	"github.com/paasdeploy/shared/pkg/docker"
 )
 
@@ -37,33 +38,42 @@ type remoteContainerLogs interface {
 }
 
 type ContainerHandler struct {
-	docker      *docker.Client
-	agentClient *agentclient.AgentClient
-	remoteLogs  remoteContainerLogs
-	serverRepo  domain.ServerRepository
-	agentPort   int
-	logger      *slog.Logger
-	sseHandler  *SSEHandler
+	docker       *docker.Client
+	agentClient  *agentclient.AgentClient
+	remoteLogs   remoteContainerLogs
+	serverRepo   domain.ServerRepository
+	appRepo      domain.AppRepository
+	appService   *service.AppService
+	auditService *service.AuditService
+	agentPort    int
+	logger       *slog.Logger
+	sseHandler   *SSEHandler
 }
 
 type ContainerHandlerConfig struct {
-	Docker      *docker.Client
-	AgentClient *agentclient.AgentClient
-	ServerRepo  domain.ServerRepository
-	AgentPort   int
-	Logger      *slog.Logger
-	SSEHandler  *SSEHandler
+	Docker       *docker.Client
+	AgentClient  *agentclient.AgentClient
+	ServerRepo   domain.ServerRepository
+	AppRepo      domain.AppRepository
+	AppService   *service.AppService
+	AuditService *service.AuditService
+	AgentPort    int
+	Logger       *slog.Logger
+	SSEHandler   *SSEHandler
 }
 
 func NewContainerHandler(cfg ContainerHandlerConfig) *ContainerHandler {
 	return &ContainerHandler{
-		docker:      cfg.Docker,
-		agentClient: cfg.AgentClient,
-		remoteLogs:  cfg.AgentClient,
-		serverRepo:  cfg.ServerRepo,
-		agentPort:   cfg.AgentPort,
-		logger:      cfg.Logger,
-		sseHandler:  cfg.SSEHandler,
+		docker:       cfg.Docker,
+		agentClient:  cfg.AgentClient,
+		remoteLogs:   cfg.AgentClient,
+		serverRepo:   cfg.ServerRepo,
+		appRepo:      cfg.AppRepo,
+		appService:   cfg.AppService,
+		auditService: cfg.AuditService,
+		agentPort:    cfg.AgentPort,
+		logger:       cfg.Logger,
+		sseHandler:   cfg.SSEHandler,
 	}
 }
 
@@ -88,7 +98,7 @@ func (h *ContainerHandler) Register(app fiber.Router) {
 	v1.Post("/containers", middleware.RequireScope(domain.ScopeContainersWrite), h.CreateContainer)
 	v1.Post("/containers/:id/start", middleware.RequireScope(domain.ScopeContainersWrite), h.StartContainer)
 	v1.Post("/containers/:id/stop", middleware.RequireScope(domain.ScopeContainersWrite), h.StopContainer)
-	v1.Post("/containers/:id/restart", middleware.RequireScope(domain.ScopeContainersWrite), h.RestartContainer)
+	v1.Post("/containers/:id/restart", middleware.RequireScope(domain.ScopeDeploy), h.RestartContainer)
 	v1.Delete("/containers/:id",
 		middleware.RequireScope(domain.ScopeDestructive),
 		middleware.AuditDestructive(domain.EventContainerRemoved, domain.ResourceContainer, "id"),

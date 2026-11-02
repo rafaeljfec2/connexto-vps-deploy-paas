@@ -52,7 +52,7 @@ export function ContainerActions({
               restartContainer.mutate({ id: containerId, serverId })
             }
             disabled={isLoading}
-            title="Restart"
+            title="Redeploy (restart)"
           >
             <RefreshCw
               className={`h-4 w-4 ${restartContainer.isPending ? "animate-spin" : ""}`}

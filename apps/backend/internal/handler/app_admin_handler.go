@@ -17,6 +17,7 @@ import (
 	"github.com/paasdeploy/backend/internal/engine"
 	"github.com/paasdeploy/backend/internal/middleware"
 	"github.com/paasdeploy/backend/internal/response"
+	"github.com/paasdeploy/backend/internal/service"
 	"github.com/paasdeploy/shared/pkg/compose"
 )
 
@@ -25,6 +26,8 @@ type AppAdminHandler struct {
 	serverRepo       domain.ServerRepository
 	customDomainRepo domain.CustomDomainRepository
 	envVarRepo       domain.EnvVarRepository
+	appService       *service.AppService
+	auditService     *service.AuditService
 	engine           *engine.Engine
 	agentClient      *agentclient.AgentClient
 	agentPort        int
@@ -37,6 +40,8 @@ type AppAdminHandlerConfig struct {
 	ServerRepo       domain.ServerRepository
 	CustomDomainRepo domain.CustomDomainRepository
 	EnvVarRepo       domain.EnvVarRepository
+	AppService       *service.AppService
+	AuditService     *service.AuditService
 	Engine           *engine.Engine
 	AgentClient      *agentclient.AgentClient
 	AgentPort        int
@@ -50,6 +55,8 @@ func NewAppAdminHandler(cfg AppAdminHandlerConfig) *AppAdminHandler {
 		serverRepo:       cfg.ServerRepo,
 		customDomainRepo: cfg.CustomDomainRepo,
 		envVarRepo:       cfg.EnvVarRepo,
+		appService:       cfg.AppService,
+		auditService:     cfg.AuditService,
 		engine:           cfg.Engine,
 		agentClient:      cfg.AgentClient,
 		agentPort:        cfg.AgentPort,
@@ -64,7 +71,7 @@ func (h *AppAdminHandler) Register(app fiber.Router) {
 	apps := v1.Group("/apps")
 	apps.Get("/:id/url", h.GetAppURL)
 	apps.Get("/:id/config", h.GetAppConfig)
-	apps.Post("/:id/container/restart", middleware.RequireScope(domain.ScopeContainersWrite), h.RestartContainer)
+	apps.Post("/:id/container/restart", middleware.RequireScope(domain.ScopeDeploy), h.RestartContainer)
 	apps.Post("/:id/container/stop", middleware.RequireScope(domain.ScopeContainersWrite), h.StopContainer)
 	apps.Post("/:id/container/start", middleware.RequireScope(domain.ScopeContainersWrite), h.StartContainer)
 	apps.Patch("/:id", middleware.RequireScope(domain.ScopeConfigWrite), h.UpdateApp)
@@ -317,8 +324,6 @@ func (h *AppAdminHandler) executeContainerAction(c *fiber.Ctx, action containerA
 			execErr = hostErr
 		} else {
 			switch action.name {
-			case "restart":
-				execErr = h.agentClient.RestartContainer(c.Context(), host, h.agentPort, app.Name)
 			case "stop":
 				execErr = h.agentClient.StopContainer(c.Context(), host, h.agentPort, app.Name)
 			case "start":
@@ -345,13 +350,33 @@ func (h *AppAdminHandler) executeContainerAction(c *fiber.Ctx, action containerA
 	})
 }
 
+// RestartContainer queues a real deployment for the owned app instead of
+// restarting the Docker process: a process restart would keep the container's
+// stale environment. The deployment uses the configured branch at HEAD and the
+// latest persisted environment variables, loaded by the deploy worker.
 func (h *AppAdminHandler) RestartContainer(c *fiber.Ctx) error {
-	return h.executeContainerAction(c, containerAction{
-		name:    "restart",
-		do:      h.engine.RestartContainer,
-		success: "Container restarted successfully",
-		fail:    "Failed to restart container",
-	})
+	user := GetUserFromContext(c)
+	if user == nil {
+		return response.Unauthorized(c, MsgNotAuthenticated)
+	}
+
+	// Scoped lookup instead of requireAppForUser: its (nil, nil) return for
+	// missing apps would nil-deref below.
+	app, err := h.appRepo.FindByIDAndUserID(c.Params("id"), user.ID)
+	if err != nil {
+		return response.NotFound(c, MsgAppNotFound)
+	}
+
+	deployment, err := h.appService.TriggerContainerRestartDeploy(app.ID)
+	if err != nil {
+		h.logger.Error("Failed to queue container restart deployment",
+			"appId", app.ID, "appName", app.Name, "error", err)
+		return respondRestartDeployError(c, err)
+	}
+
+	logContainerRestartDeployStart(h.auditService, c, deployment, app)
+
+	return response.Accepted(c, deployment)
 }
 
 func (h *AppAdminHandler) StopContainer(c *fiber.Ctx) error {

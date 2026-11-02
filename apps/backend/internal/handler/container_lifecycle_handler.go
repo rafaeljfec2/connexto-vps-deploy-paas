@@ -1,11 +1,24 @@
 package handler
 
 import (
+	"errors"
+
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/paasdeploy/backend/internal/domain"
 	"github.com/paasdeploy/backend/internal/middleware"
 	"github.com/paasdeploy/backend/internal/response"
+	"github.com/paasdeploy/backend/internal/service"
 	"github.com/paasdeploy/shared/pkg/docker"
+)
+
+// Restart resolution sentinels: an existing container that is not managed by
+// FlowDeploy, or one whose owning app is not deployed on the selected host,
+// is a 409 conflict rather than a fallback to a Docker process restart.
+var (
+	errRestartUnmanaged     = errors.New("container is not managed by FlowDeploy")
+	errRestartAppMismatch   = errors.New("container is not associated with the selected server")
+	errRestartInspectFailed = errors.New("failed to inspect remote container")
 )
 
 type CreateContainerRequest struct {
@@ -152,29 +165,164 @@ func (h *ContainerHandler) RestartContainer(c *fiber.Ctx) error {
 		return err
 	}
 
-	if serverID != "" {
-		host, err := h.resolveServerHost(serverID, GetUserFromContext(c).ID)
-		if err != nil {
-			return response.ServerError(c, fiber.StatusInternalServerError, MsgServerNotFound)
-		}
-		if err := h.agentClient.RestartContainer(c.Context(), host, h.agentPort, id); err != nil {
-			h.logger.Error("Failed to restart remote container", "id", id, "serverId", serverID, "error", err)
-			return response.ServerError(c, fiber.StatusInternalServerError, msgFailedRestartContainer)
-		}
-		h.invalidateContainers()
-		return response.OK(c, map[string]string{"message": "Container restarted", "id": id})
+	user := GetUserFromContext(c)
+	if user == nil {
+		return response.Unauthorized(c, MsgNotAuthenticated)
 	}
 
-	if err := h.docker.RestartContainer(c.Context(), id); err != nil {
-		h.logger.Error("Failed to restart container", "id", id, "error", err)
-		if isSelfContainerError(err) {
-			return response.BadRequest(c, "Operation not allowed for this container")
-		}
-		return response.ServerError(c, fiber.StatusInternalServerError, msgFailedRestartContainer)
+	var (
+		app *domain.App
+		err error
+	)
+	if serverID != "" {
+		app, err = h.resolveRemoteRestartApp(c, user, id, serverID)
+	} else {
+		app, err = h.resolveLocalRestartApp(c, user, id)
 	}
+	if err != nil {
+		return respondRestartDeployError(c, err)
+	}
+
+	return h.queueContainerRestartDeployment(c, app)
+}
+
+// resolveLocalRestartApp resolves a container on the control-plane host to
+// its owning FlowDeploy app. Missing containers and apps map to
+// domain.ErrNotFound; unmanaged or mismatched associations map to the restart
+// conflict sentinels.
+func (h *ContainerHandler) resolveLocalRestartApp(c *fiber.Ctx, user *domain.User, containerID string) (*domain.App, error) {
+	container, err := h.docker.GetContainerDetails(c.Context(), containerID)
+	if err != nil {
+		h.logger.Error("Failed to inspect container for restart", "id", containerID, "error", err)
+		return nil, domain.ErrNotFound
+	}
+
+	return h.resolveOwnedAppFromLabel(user, container.Labels[docker.LabelPaasDeployApp], "")
+}
+
+// resolveRemoteRestartApp resolves a container on a remote server to its
+// owning FlowDeploy app, under the caller's server ownership.
+func (h *ContainerHandler) resolveRemoteRestartApp(c *fiber.Ctx, user *domain.User, containerID, serverID string) (*domain.App, error) {
+	host, err := h.resolveServerHost(serverID, user.ID)
+	if err != nil {
+		// A missing server (or one outside the caller's scope) is a 404; an
+		// unexpected persistence failure must surface as 500 instead.
+		if errors.Is(err, domain.ErrNotFound) {
+			h.logger.Warn("Server not found for restart", "serverId", serverID)
+			return nil, domain.ErrNotFound
+		}
+		h.logger.Error("Failed to resolve server for restart", "serverId", serverID, "error", err)
+		return nil, errRestartInspectFailed
+	}
+
+	containers, err := h.agentClient.ListContainers(c.Context(), host, h.agentPort, true, "")
+	if err != nil {
+		h.logger.Error("Failed to list remote containers for restart", "id", containerID, "serverId", serverID, "error", err)
+		return nil, errRestartInspectFailed
+	}
+
+	found := false
+	appName := ""
+	for _, ct := range containers {
+		if ct == nil || ct.Id != containerID {
+			continue
+		}
+		found = true
+		if ct.Labels != nil {
+			appName = ct.Labels[docker.LabelPaasDeployApp]
+		}
+		break
+	}
+	if !found {
+		return nil, domain.ErrNotFound
+	}
+
+	return h.resolveOwnedAppFromLabel(user, appName, serverID)
+}
+
+// resolveOwnedAppFromLabel maps the paasdeploy.app label (which records the
+// app NAME, not its ID) to exactly one app owned by the caller and deployed
+// on the selected host. serverID is empty for the control-plane host. Fails
+// closed on unmanaged, missing, cross-owner, and mismatched associations
+// without disclosing cross-owner resources.
+func (h *ContainerHandler) resolveOwnedAppFromLabel(user *domain.User, appName, serverID string) (*domain.App, error) {
+	if appName == "" {
+		return nil, errRestartUnmanaged
+	}
+
+	app, err := h.appRepo.FindByName(appName)
+	if err != nil {
+		h.logger.Warn("Restart target app not found", "appName", appName)
+		return nil, domain.ErrNotFound
+	}
+	if app.UserID != user.ID {
+		h.logger.Warn("Restart target app belongs to another user", "appName", appName)
+		return nil, domain.ErrNotFound
+	}
+	if !containerAppMatchesServer(app, serverID) {
+		h.logger.Warn("Restart target app is not deployed on the selected server", "appName", appName, "serverId", serverID)
+		return nil, errRestartAppMismatch
+	}
+	return app, nil
+}
+
+// containerAppMatchesServer reports whether the app runs on the selected
+// host: local apps carry no ServerID; remote apps must match exactly.
+func containerAppMatchesServer(app *domain.App, serverID string) bool {
+	if serverID == "" {
+		return app.ServerID == nil || *app.ServerID == ""
+	}
+	return app.ServerID != nil && *app.ServerID == serverID
+}
+
+// queueContainerRestartDeployment enqueues the deployment and records the
+// deploy-start audit event with the container-restart source marker. A
+// pending deployment maps to the same 409 conflict as a concurrent enqueue.
+func (h *ContainerHandler) queueContainerRestartDeployment(c *fiber.Ctx, app *domain.App) error {
+	deployment, err := h.appService.TriggerContainerRestartDeploy(app.ID)
+	if err != nil {
+		h.logger.Error("Failed to queue container restart deployment", "appId", app.ID, "appName", app.Name, "error", err)
+		return respondRestartDeployError(c, err)
+	}
+
+	logContainerRestartDeployStart(h.auditService, c, deployment, app)
 
 	h.invalidateContainers()
-	return response.OK(c, map[string]string{"message": "Container restarted", "id": id})
+	return response.Accepted(c, deployment)
+}
+
+// respondRestartDeployError maps restart resolution and enqueue failures to
+// the API contract: 404 for missing resources, 409 for unmanaged/mismatched
+// containers and pending or concurrent deployments, 500 for infrastructure
+// failures.
+func respondRestartDeployError(c *fiber.Ctx, err error) error {
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return response.NotFound(c, "Container or associated app not found")
+	case errors.Is(err, errRestartUnmanaged), errors.Is(err, errRestartAppMismatch):
+		return response.Conflict(c, err.Error())
+	case errors.Is(err, domain.ErrDeployInProgress), errors.Is(err, domain.ErrDeploymentAlreadyActive):
+		return response.Conflict(c, "deployment already in progress for this app")
+	case errors.Is(err, errRestartInspectFailed):
+		return response.ServerError(c, fiber.StatusInternalServerError, "Failed to inspect remote container")
+	default:
+		return response.ServerError(c, fiber.StatusInternalServerError, "Failed to restart container")
+	}
+}
+
+// logContainerRestartDeployStart records the deploy-start audit event with
+// the container-restart source marker. Best-effort: an audit write failure is
+// logged but does not undo the already-enqueued deployment.
+func logContainerRestartDeployStart(auditService *service.AuditService, c *fiber.Ctx, deployment *domain.Deployment, app *domain.App) {
+	if auditService == nil {
+		return
+	}
+	auditCtx := auditService.ExtractContext(c)
+	auditService.Log(c.Context(), auditCtx, domain.EventDeployStarted, domain.ResourceDeployment, &deployment.ID, &app.Name, map[string]interface{}{
+		"app_id":     app.ID,
+		"commit_sha": deployment.CommitSHA,
+		"source":     AuditSourceContainerRestart,
+	})
 }
 
 func (h *ContainerHandler) RemoveContainer(c *fiber.Ctx) error {

@@ -95,9 +95,11 @@ func (w *Worker) runRemoteDeploy(ctx context.Context, deploy *domain.Deployment,
 		return w.fail(deploy, app, fmt.Errorf("server %s is not online (status: %s)", server.Name, server.Status))
 	}
 
-	if err := w.loadEnvVars(app.ID); err != nil {
-		w.appEnvVars = nil
-		w.deps.Logger.Warn("Failed to load env vars for remote deploy", "error", err, "appId", app.ID)
+	// A failed env read must fail the deployment: reporting success with an
+	// incomplete environment would silently deploy stale configuration.
+	// An empty but successfully loaded set remains valid.
+	if err := w.loadEnvVarsOrFail(deploy, app); err != nil {
+		return err
 	}
 
 	w.capturePreviousImage(ctx, deploy, app)
@@ -198,12 +200,11 @@ func (w *Worker) runLocalDeploy(ctx context.Context, deploy *domain.Deployment, 
 	w.deps.Notifier.EmitDeployRunning(deploy.ID, app.ID)
 	w.log(deploy.ID, app.ID, "Starting deployment for %s", app.Name)
 
-	if err := w.loadEnvVars(app.ID); err != nil {
-		w.appEnvVars = nil
-		w.deps.Logger.Warn("Failed to load env vars", "error", err, "appId", app.ID)
-		w.log(deploy.ID, app.ID, "Warning: could not load env vars from configuration (deploy will use paasdeploy.json env only)")
-	} else {
-		w.log(deploy.ID, app.ID, "Loaded %d environment variable(s) from configuration", len(w.appEnvVars))
+	// A failed env read must fail the deployment: reporting success with an
+	// incomplete environment would silently deploy stale configuration.
+	// An empty but successfully loaded set remains valid.
+	if err := w.loadEnvVarsOrFail(deploy, app); err != nil {
+		return err
 	}
 
 	repoDir := filepath.Join(w.dataDir, app.ID)
@@ -301,6 +302,19 @@ func (w *Worker) loadEnvVars(appID string) error {
 		w.appEnvVars[v.Key] = v.Value
 	}
 
+	return nil
+}
+
+// loadEnvVarsOrFail loads the app's persisted environment variables for the
+// deployment. A read failure fails the deployment: reporting success with an
+// incomplete environment would silently deploy stale configuration. An empty
+// but successfully loaded set remains valid.
+func (w *Worker) loadEnvVarsOrFail(deploy *domain.Deployment, app *domain.App) error {
+	if err := w.loadEnvVars(app.ID); err != nil {
+		w.appEnvVars = nil
+		return w.fail(deploy, app, fmt.Errorf("failed to load environment variables: %w", err))
+	}
+	w.log(deploy.ID, app.ID, "Loaded %d environment variable(s) from configuration", len(w.appEnvVars))
 	return nil
 }
 

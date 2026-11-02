@@ -122,9 +122,13 @@ export function useRestartContainer() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    // Restart now queues a deployment that reloads saved env vars; it is not a
+    // synchronous process restart, so deployment data must be refreshed.
     mutationFn: (appId: string) => api.container.restart(appId),
     onSuccess: (_data, appId) => {
       queryClient.invalidateQueries({ queryKey: ["app-health", appId] });
+      queryClient.invalidateQueries({ queryKey: ["deployments", appId] });
+      queryClient.invalidateQueries({ queryKey: ["app", appId] });
     },
   });
 }

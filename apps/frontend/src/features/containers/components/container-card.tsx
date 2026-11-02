@@ -294,7 +294,7 @@ export function ContainerCard({
                     disabled={isLoading}
                   >
                     <RefreshCw className="mr-2 h-4 w-4" />
-                    Restart
+                    Redeploy (restart)
                   </DropdownMenuItem>
                 </>
               ) : (

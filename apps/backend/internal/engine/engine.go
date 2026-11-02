@@ -221,22 +221,22 @@ func (e *Engine) runWorkerLoop(worker *Worker) {
 		}
 
 		func() {
-		defer func() {
-			if r := recover(); r != nil {
-				stack := string(debug.Stack())
-				e.logger.Error("Worker panic recovered",
-					"error", r,
-					"workerId", worker.id,
-					"deployId", deploy.ID,
-					"appId", app.ID,
-					"stack", stack,
-				)
-				panicMsg := fmt.Sprintf("worker panic: %v", r)
-				e.dispatcher.MarkFailed(deploy.ID, panicMsg)
-				e.notifier.EmitDeployFailed(deploy.ID, app.ID, panicMsg)
-			}
-			e.dispatcher.Release(app.ID)
-		}()
+			defer func() {
+				if r := recover(); r != nil {
+					stack := string(debug.Stack())
+					e.logger.Error("Worker panic recovered",
+						"error", r,
+						"workerId", worker.id,
+						"deployId", deploy.ID,
+						"appId", app.ID,
+						"stack", stack,
+					)
+					panicMsg := fmt.Sprintf("worker panic: %v", r)
+					e.dispatcher.MarkFailed(deploy.ID, panicMsg)
+					e.notifier.EmitDeployFailed(deploy.ID, app.ID, panicMsg)
+				}
+				e.dispatcher.Release(app.ID)
+			}()
 
 			ctx, cancel := context.WithTimeout(e.ctx, e.cfg.Deploy.Timeout)
 			defer cancel()
@@ -273,10 +273,6 @@ func (e *Engine) Notifier() Notifier {
 
 func (e *Engine) GetAppHealth(ctx context.Context, appName string) *docker.ContainerHealth {
 	return e.healthMonitor.CheckApp(ctx, appName)
-}
-
-func (e *Engine) RestartContainer(ctx context.Context, containerName string) error {
-	return e.docker.RestartContainer(ctx, containerName)
 }
 
 func (e *Engine) StopContainer(ctx context.Context, containerName string) error {
@@ -476,4 +472,3 @@ func (e *Engine) writeAndApplyCompose(ctx context.Context, appDir, projectName, 
 
 	return nil
 }
-
