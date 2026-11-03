@@ -57,6 +57,9 @@ func (h *ContainerHandler) GetContainerLogs(c *fiber.Ctx) error {
 }
 
 func (h *ContainerHandler) getRemoteContainerLogs(c *fiber.Ctx, serverID, containerID string, tail int, follow bool, since *time.Time) error {
+	if err := h.authorizeRemoteContainer(c, containerID, serverID); err != nil {
+		return err
+	}
 	host, err := h.resolveServerHost(serverID, GetUserFromContext(c).ID)
 	if err != nil {
 		return response.ServerError(c, fiber.StatusInternalServerError, MsgServerNotFound)

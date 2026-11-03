@@ -13,9 +13,11 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	pb "github.com/paasdeploy/backend/gen/go/flowdeploy/v1"
 	"github.com/paasdeploy/backend/internal/agentclient"
 	"github.com/paasdeploy/backend/internal/domain"
 	"github.com/paasdeploy/backend/internal/requestctx"
+	"github.com/paasdeploy/shared/pkg/docker"
 )
 
 func TestGetAppContainerLogs_RemoteFailureIsNotEmptySuccess(t *testing.T) {
@@ -64,12 +66,34 @@ func TestGetAppContainerLogs_RemoteFailureIsNotEmptySuccess(t *testing.T) {
 }
 
 func TestGetContainerLogs_RemoteFailureIsNotEmptySuccess(t *testing.T) {
+	serverID := "srv-1"
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ownedApp := &domain.App{
+		ID:       "app-1",
+		UserID:   "user-1",
+		Name:     "api",
+		ServerID: &serverID,
+	}
+	stub := &stubAgentListContainers{
+		containers: []*pb.ContainerInfo{
+			{
+				Id:   "api",
+				Name: "api",
+				Labels: map[string]string{
+					docker.LabelPaasDeployApp: "api",
+				},
+			},
+		},
+	}
 	h := NewContainerHandler(ContainerHandlerConfig{
+		AppRepo: ownershipAppRepo{byName: map[string]*domain.App{
+			"api": ownedApp,
+		}},
 		ServerRepo: logsServerRepo{host: "10.0.0.8"},
 		AgentPort:  50052,
 		Logger:     logger,
 	})
+	h.remoteLister = stub
 	h.remoteLogs = stubRemoteLogs{err: errors.New("agent unreachable")}
 
 	app := fiber.New()

@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Require admin role for local Docker container create and inspect (`POST/GET /containers`), and reject unsupported remote create on the create endpoint.
+- Scope `GET /audit/webhook-payloads` to repositories owned by the authenticated user; admins retain global audit visibility.
+- Fix `RequireAdminForLocal` to return a non-nil error so local admin guards cannot be bypassed when callers check `err != nil`.
+- Enforce FlowDeploy app ownership before remote container list (member scope), inspect, lifecycle, logs, healthcheck, and console WebSocket operations; block cross-user container IDOR via agent label resolution.
+- Fix remote container authorization helpers to return non-nil `fiber.Error` values so lifecycle handlers cannot reach the agent after a failed ownership check.
+- Add handler test seams and regression tests proving remote container deny paths emit `404` and perform zero mutating Agent RPCs (start/stop/remove/healthcheck/exec); WebSocket console integration tests cover auth and foreign-container denial.
+
 ### Changed
 
 - **Light-first design system with new status color tokens.** The default

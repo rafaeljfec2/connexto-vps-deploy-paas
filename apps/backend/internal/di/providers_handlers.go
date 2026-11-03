@@ -198,6 +198,7 @@ func ProvideContainerHandler(
 }
 
 func ProvideContainerExecHandler(
+	appRepo domain.AppRepository,
 	serverRepo domain.ServerRepository,
 	agentClient *agentclient.AgentClient,
 	cfg *config.Config,
@@ -206,6 +207,7 @@ func ProvideContainerExecHandler(
 	return handler.NewContainerExecHandler(handler.ContainerExecHandlerConfig{
 		AgentClient: agentClient,
 		ServerRepo:  serverRepo,
+		AppRepo:     appRepo,
 		AgentPort:   cfg.GRPC.AgentPort,
 		Logger:      logger,
 	})

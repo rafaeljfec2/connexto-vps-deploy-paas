@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 
@@ -14,10 +15,16 @@ import (
 
 type AuditHandler struct {
 	auditService       *service.AuditService
-	webhookPayloadRepo *repository.PostgresWebhookPayloadRepository
+	webhookPayloadRepo WebhookPayloadRepository
 }
 
-func NewAuditHandler(auditService *service.AuditService, webhookPayloadRepo *repository.PostgresWebhookPayloadRepository) *AuditHandler {
+// WebhookPayloadRepository lists persisted webhook delivery metadata.
+type WebhookPayloadRepository interface {
+	FindAll(ctx context.Context, filter repository.WebhookPayloadFilter) ([]repository.WebhookPayloadResult, int, error)
+	FindAllForUser(ctx context.Context, userID string, filter repository.WebhookPayloadFilter) ([]repository.WebhookPayloadResult, int, error)
+}
+
+func NewAuditHandler(auditService *service.AuditService, webhookPayloadRepo WebhookPayloadRepository) *AuditHandler {
 	return &AuditHandler{
 		auditService:       auditService,
 		webhookPayloadRepo: webhookPayloadRepo,
@@ -104,7 +111,16 @@ func (h *AuditHandler) ListWebhookPayloads(c *fiber.Ctx) error {
 	offset := c.QueryInt("offset", 0)
 	filter := repository.WebhookPayloadFilter{Limit: limit, Offset: offset}
 
-	payloads, total, err := h.webhookPayloadRepo.FindAll(c.Context(), filter)
+	var (
+		payloads []repository.WebhookPayloadResult
+		total    int
+		err      error
+	)
+	if user.IsAdmin() {
+		payloads, total, err = h.webhookPayloadRepo.FindAll(c.Context(), filter)
+	} else {
+		payloads, total, err = h.webhookPayloadRepo.FindAllForUser(c.Context(), user.ID, filter)
+	}
 	if err != nil {
 		return response.ServerError(c, fiber.StatusInternalServerError, "Failed to fetch webhook payloads")
 	}

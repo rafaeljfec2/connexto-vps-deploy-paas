@@ -26,17 +26,26 @@ const (
 )
 
 type ContainerExecHandler struct {
-	agentClient *agentclient.AgentClient
-	serverRepo  domain.ServerRepository
-	agentPort   int
-	logger      *slog.Logger
+	agentClient  *agentclient.AgentClient
+	serverRepo   domain.ServerRepository
+	appRepo      domain.AppRepository
+	remoteAgent  remoteContainerExecAgent
+	agentPort    int
+	logger       *slog.Logger
+}
+
+// remoteContainerExecAgent is an optional test seam (list for auth + exec stream).
+type remoteContainerExecAgent interface {
+	remoteContainerLister
+	ExecContainer(ctx context.Context, host string, port int) (*agentclient.ExecContainerStream, error)
 }
 
 type ContainerExecHandlerConfig struct {
-	AgentClient *agentclient.AgentClient
-	ServerRepo  domain.ServerRepository
-	AgentPort   int
-	Logger      *slog.Logger
+	AgentClient  *agentclient.AgentClient
+	ServerRepo   domain.ServerRepository
+	AppRepo      domain.AppRepository
+	AgentPort    int
+	Logger       *slog.Logger
 }
 
 type resizeMessage struct {
@@ -48,9 +57,24 @@ func NewContainerExecHandler(cfg ContainerExecHandlerConfig) *ContainerExecHandl
 	return &ContainerExecHandler{
 		agentClient: cfg.AgentClient,
 		serverRepo:  cfg.ServerRepo,
+		appRepo:     cfg.AppRepo,
 		agentPort:   cfg.AgentPort,
 		logger:      cfg.Logger,
 	}
+}
+
+func (h *ContainerExecHandler) containerAuthHelper() *ContainerHandler {
+	ch := &ContainerHandler{
+		appRepo:      h.appRepo,
+		serverRepo:   h.serverRepo,
+		agentClient:  h.agentClient,
+		agentPort:    h.agentPort,
+		logger:       h.logger,
+	}
+	if h.remoteAgent != nil {
+		ch.remoteLister = h.remoteAgent
+	}
+	return ch
 }
 
 func (h *ContainerExecHandler) Register(app fiber.Router) {
@@ -141,6 +165,19 @@ func (h *ContainerExecHandler) handleLocalConsole(c *websocket.Conn, containerID
 }
 
 func (h *ContainerExecHandler) handleRemoteConsole(c *websocket.Conn, containerID, shell string, cols, rows uint16, serverID, userID string) {
+	user, _ := c.Locals("user").(*domain.User)
+	if user == nil {
+		_ = c.WriteMessage(websocket.TextMessage, []byte("Error: authentication required\r\n"))
+		return
+	}
+
+	authCtx := context.Background()
+	_, _, err := h.containerAuthHelper().resolveRemoteManagedContainer(authCtx, user, containerID, serverID)
+	if err != nil {
+		_ = c.WriteMessage(websocket.TextMessage, []byte("Error: container not found or access denied\r\n"))
+		return
+	}
+
 	server, err := h.serverRepo.FindByIDForUser(serverID, userID)
 	if err != nil {
 		h.logger.Error("server not found for exec", "serverId", serverID, "error", err)
@@ -151,7 +188,12 @@ func (h *ContainerExecHandler) handleRemoteConsole(c *websocket.Conn, containerI
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 
-	execStream, err := h.agentClient.ExecContainer(ctx, server.Host, h.agentPort)
+	var execStream *agentclient.ExecContainerStream
+	if h.remoteAgent != nil {
+		execStream, err = h.remoteAgent.ExecContainer(ctx, server.Host, h.agentPort)
+	} else {
+		execStream, err = h.agentClient.ExecContainer(ctx, server.Host, h.agentPort)
+	}
 	if err != nil {
 		h.logger.Error("failed to open exec stream", "serverId", serverID, "error", err)
 		_ = c.WriteMessage(websocket.TextMessage, []byte("Error: failed to connect to remote agent\r\n"))

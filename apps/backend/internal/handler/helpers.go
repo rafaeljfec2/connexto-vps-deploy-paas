@@ -93,7 +93,7 @@ func RequireAdminForLocal(c *fiber.Ctx, serverID string) error {
 	if user != nil && user.IsAdmin() {
 		return nil
 	}
-	return response.Forbidden(c, "local operations require admin role")
+	return fiber.NewError(fiber.StatusForbidden, "local operations require admin role")
 }
 
 func ToEnvVarResponses(vars []domain.EnvVar) []domain.EnvVarResponse {

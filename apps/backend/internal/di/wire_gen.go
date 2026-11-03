@@ -112,7 +112,7 @@ func InitializeApplication() (*Application, func(), error) {
 	domainHandler := ProvideDomainHandler(domainHandlerDeps)
 	migrationHandler := ProvideMigrationHandler(logger)
 	containerHandler := ProvideContainerHandler(engineEngine, postgresAppRepository, postgresServerRepository, agentClient, appService, auditService, config, logger, sseHandler)
-	containerExecHandler := ProvideContainerExecHandler(postgresServerRepository, agentClient, config, logger)
+	containerExecHandler := ProvideContainerExecHandler(postgresAppRepository, postgresServerRepository, agentClient, config, logger)
 	templateHandler := ProvideTemplateHandler(engineEngine, postgresServerRepository, agentClient, config, logger)
 	imageHandler := ProvideImageHandler(engineEngine, postgresServerRepository, agentClient, config, logger, sseHandler)
 	certificateHandler := ProvideCertificateHandler(config, postgresServerRepository, agentClient, logger)

@@ -45,6 +45,14 @@ type VolumeMappingRequest struct {
 }
 
 func (h *ContainerHandler) CreateContainer(c *fiber.Ctx) error {
+	serverID := c.Query("serverId", "")
+	if err := RequireAdminForLocal(c, serverID); err != nil {
+		return err
+	}
+	if serverID != "" {
+		return response.BadRequest(c, "Remote container creation is not supported on this endpoint")
+	}
+
 	var req CreateContainerRequest
 	if err := c.BodyParser(&req); err != nil {
 		return response.BadRequest(c, "Invalid request body")
@@ -103,11 +111,14 @@ func (h *ContainerHandler) StartContainer(c *fiber.Ctx) error {
 	}
 
 	if serverID != "" {
+		if err := h.authorizeRemoteContainer(c, id, serverID); err != nil {
+			return err
+		}
 		host, err := h.resolveServerHost(serverID, GetUserFromContext(c).ID)
 		if err != nil {
 			return response.ServerError(c, fiber.StatusInternalServerError, MsgServerNotFound)
 		}
-		if err := h.agentClient.StartContainer(c.Context(), host, h.agentPort, id); err != nil {
+		if err := h.remoteStartContainer(c.Context(), host, id); err != nil {
 			h.logger.Error("Failed to start remote container", "id", id, "serverId", serverID, "error", err)
 			return response.ServerError(c, fiber.StatusInternalServerError, msgFailedStartContainer)
 		}
@@ -133,11 +144,14 @@ func (h *ContainerHandler) StopContainer(c *fiber.Ctx) error {
 	}
 
 	if serverID != "" {
+		if err := h.authorizeRemoteContainer(c, id, serverID); err != nil {
+			return err
+		}
 		host, err := h.resolveServerHost(serverID, GetUserFromContext(c).ID)
 		if err != nil {
 			return response.ServerError(c, fiber.StatusInternalServerError, MsgServerNotFound)
 		}
-		if err := h.agentClient.StopContainer(c.Context(), host, h.agentPort, id); err != nil {
+		if err := h.remoteStopContainer(c.Context(), host, id); err != nil {
 			h.logger.Error("Failed to stop remote container", "id", id, "serverId", serverID, "error", err)
 			return response.ServerError(c, fiber.StatusInternalServerError, msgFailedStopContainer)
 		}
@@ -203,41 +217,14 @@ func (h *ContainerHandler) resolveLocalRestartApp(c *fiber.Ctx, user *domain.Use
 // resolveRemoteRestartApp resolves a container on a remote server to its
 // owning FlowDeploy app, under the caller's server ownership.
 func (h *ContainerHandler) resolveRemoteRestartApp(c *fiber.Ctx, user *domain.User, containerID, serverID string) (*domain.App, error) {
-	host, err := h.resolveServerHost(serverID, user.ID)
+	_, app, err := h.resolveRemoteManagedContainer(c.Context(), user, containerID, serverID)
 	if err != nil {
-		// A missing server (or one outside the caller's scope) is a 404; an
-		// unexpected persistence failure must surface as 500 instead.
-		if errors.Is(err, domain.ErrNotFound) {
-			h.logger.Warn("Server not found for restart", "serverId", serverID)
-			return nil, domain.ErrNotFound
+		if errors.Is(err, errRemoteContainerInspectFailed) {
+			return nil, errRestartInspectFailed
 		}
-		h.logger.Error("Failed to resolve server for restart", "serverId", serverID, "error", err)
-		return nil, errRestartInspectFailed
+		return nil, err
 	}
-
-	containers, err := h.agentClient.ListContainers(c.Context(), host, h.agentPort, true, "")
-	if err != nil {
-		h.logger.Error("Failed to list remote containers for restart", "id", containerID, "serverId", serverID, "error", err)
-		return nil, errRestartInspectFailed
-	}
-
-	found := false
-	appName := ""
-	for _, ct := range containers {
-		if ct == nil || ct.Id != containerID {
-			continue
-		}
-		found = true
-		if ct.Labels != nil {
-			appName = ct.Labels[docker.LabelPaasDeployApp]
-		}
-		break
-	}
-	if !found {
-		return nil, domain.ErrNotFound
-	}
-
-	return h.resolveOwnedAppFromLabel(user, appName, serverID)
+	return app, nil
 }
 
 // resolveOwnedAppFromLabel maps the paasdeploy.app label (which records the
@@ -354,11 +341,14 @@ func (h *ContainerHandler) RemoveContainer(c *fiber.Ctx) error {
 	}
 
 	if serverID != "" {
+		if err := h.authorizeRemoteContainer(c, id, serverID); err != nil {
+			return err
+		}
 		host, err := h.resolveServerHost(serverID, GetUserFromContext(c).ID)
 		if err != nil {
 			return response.ServerError(c, fiber.StatusInternalServerError, MsgServerNotFound)
 		}
-		if err := h.agentClient.RemoveContainer(c.Context(), host, h.agentPort, id, force); err != nil {
+		if err := h.remoteRemoveContainer(c.Context(), host, id, force); err != nil {
 			h.logger.Error("Failed to remove remote container", "id", id, "serverId", serverID, "error", err)
 			return response.ServerError(c, fiber.StatusInternalServerError, msgFailedRemoveContainer)
 		}

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 
 	"github.com/paasdeploy/backend/internal/ghclient"
@@ -72,6 +73,20 @@ type WebhookPayloadFilter struct {
 	Offset int
 }
 
+// WebhookPayloadUserScope matches push webhook payloads to apps owned by a user.
+const webhookPayloadUserScope = `
+EXISTS (
+	SELECT 1 FROM apps a
+	WHERE a.user_id = $%d
+		AND a.status <> 'deleted'
+		AND wp.payload->'repository'->>'full_name' IS NOT NULL
+		AND (
+			wp.payload->'repository'->>'full_name' = TRIM(TRAILING '.git' FROM REGEXP_REPLACE(a.repository_url, '^https://github.com/', ''))
+			OR wp.payload->'repository'->>'full_name' = TRIM(TRAILING '.git' FROM REGEXP_REPLACE(a.repository_url, '^git@github.com:', ''))
+		)
+)
+`
+
 type WebhookPayloadResult struct {
 	ID           string
 	DeliveryID   string
@@ -121,6 +136,59 @@ func (r *PostgresWebhookPayloadRepository) FindAll(ctx context.Context, filter W
 		}
 		row.CreatedAt = createdAt.Format(time.RFC3339)
 		results = append(results, row)
+	}
+	return results, total, nil
+}
+
+func (r *PostgresWebhookPayloadRepository) FindAllForUser(ctx context.Context, userID string, filter WebhookPayloadFilter) ([]WebhookPayloadResult, int, error) {
+	scope := fmt.Sprintf(webhookPayloadUserScope, 1)
+	countQuery := "SELECT COUNT(*) FROM webhook_payloads wp WHERE " + scope
+	var total int
+	if err := r.db.QueryRowContext(ctx, countQuery, userID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 25
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	selectQuery := fmt.Sprintf(
+		`SELECT wp.id, wp.delivery_id, wp.event_type, wp.provider, wp.payload, wp.outcome, wp.error_message, wp.created_at
+		 FROM webhook_payloads wp
+		 WHERE %s
+		 ORDER BY wp.created_at DESC LIMIT $2 OFFSET $3`, scope)
+
+	rows, err := r.db.QueryContext(ctx, selectQuery, userID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var results []WebhookPayloadResult
+	for rows.Next() {
+		var row WebhookPayloadResult
+		var errMsg sql.NullString
+		var createdAt time.Time
+		if err := rows.Scan(&row.ID, &row.DeliveryID, &row.EventType, &row.Provider,
+			&row.Payload, &row.Outcome, &errMsg, &createdAt); err != nil {
+			return nil, 0, err
+		}
+		if errMsg.Valid {
+			row.ErrorMessage = &errMsg.String
+		}
+		row.CreatedAt = createdAt.Format(time.RFC3339)
+		results = append(results, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
 	}
 	return results, total, nil
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	pb "github.com/paasdeploy/backend/gen/go/flowdeploy/v1"
 	"github.com/paasdeploy/backend/internal/agentclient"
 	"github.com/paasdeploy/backend/internal/domain"
 	"github.com/paasdeploy/backend/internal/middleware"
@@ -37,10 +38,25 @@ type remoteContainerLogs interface {
 	GetContainerLogs(ctx context.Context, host string, port int, containerID string, tail int, follow bool, since *time.Time, onLog agentclient.ContainerLogHandler) error
 }
 
+type remoteContainerLister interface {
+	ListContainers(ctx context.Context, host string, port int, all bool, appID string) ([]*pb.ContainerInfo, error)
+}
+
+// remoteContainerMutator is an optional test/production seam for Agent RPCs that
+// mutate or run healthchecks. When nil, ContainerHandler uses agentClient.
+type remoteContainerMutator interface {
+	StartContainer(ctx context.Context, host string, port int, containerID string) error
+	StopContainer(ctx context.Context, host string, port int, containerID string) error
+	RemoveContainer(ctx context.Context, host string, port int, containerID string, force bool) error
+	RunContainerHealthcheck(ctx context.Context, host string, port int, containerID string) (*pb.RunContainerHealthcheckResponse, error)
+}
+
 type ContainerHandler struct {
 	docker       *docker.Client
 	agentClient  *agentclient.AgentClient
 	remoteLogs   remoteContainerLogs
+	remoteLister remoteContainerLister
+	remoteMutator remoteContainerMutator
 	serverRepo   domain.ServerRepository
 	appRepo      domain.AppRepository
 	appService   *service.AppService
@@ -89,6 +105,55 @@ func (h *ContainerHandler) resolveServerHost(serverID, userID string) (string, e
 		return "", fmt.Errorf("server not found: %w", err)
 	}
 	return server.Host, nil
+}
+
+func (h *ContainerHandler) listRemoteContainersFromAgent(ctx context.Context, host string, all bool, appID string) ([]*pb.ContainerInfo, error) {
+	if h.remoteLister != nil {
+		return h.remoteLister.ListContainers(ctx, host, h.agentPort, all, appID)
+	}
+	if h.agentClient == nil {
+		return nil, fmt.Errorf("agent client not configured")
+	}
+	return h.agentClient.ListContainers(ctx, host, h.agentPort, all, appID)
+}
+
+func (h *ContainerHandler) remoteMutatorOrClient() remoteContainerMutator {
+	if h.remoteMutator != nil {
+		return h.remoteMutator
+	}
+	return h.agentClient
+}
+
+func (h *ContainerHandler) remoteStartContainer(ctx context.Context, host, containerID string) error {
+	m := h.remoteMutatorOrClient()
+	if m == nil {
+		return fmt.Errorf("agent client not configured")
+	}
+	return m.StartContainer(ctx, host, h.agentPort, containerID)
+}
+
+func (h *ContainerHandler) remoteStopContainer(ctx context.Context, host, containerID string) error {
+	m := h.remoteMutatorOrClient()
+	if m == nil {
+		return fmt.Errorf("agent client not configured")
+	}
+	return m.StopContainer(ctx, host, h.agentPort, containerID)
+}
+
+func (h *ContainerHandler) remoteRemoveContainer(ctx context.Context, host, containerID string, force bool) error {
+	m := h.remoteMutatorOrClient()
+	if m == nil {
+		return fmt.Errorf("agent client not configured")
+	}
+	return m.RemoveContainer(ctx, host, h.agentPort, containerID, force)
+}
+
+func (h *ContainerHandler) remoteRunContainerHealthcheck(ctx context.Context, host, containerID string) (*pb.RunContainerHealthcheckResponse, error) {
+	m := h.remoteMutatorOrClient()
+	if m == nil {
+		return nil, fmt.Errorf("agent client not configured")
+	}
+	return m.RunContainerHealthcheck(ctx, host, h.agentPort, containerID)
 }
 
 func (h *ContainerHandler) Register(app fiber.Router) {
@@ -170,14 +235,28 @@ func (h *ContainerHandler) listRemoteContainers(c *fiber.Ctx, serverID string, a
 		return response.ServerError(c, fiber.StatusInternalServerError, MsgServerNotFound)
 	}
 
-	containers, err := h.agentClient.ListContainers(c.Context(), host, h.agentPort, all, "")
+	containers, err := h.listRemoteContainersFromAgent(c.Context(), host, all, "")
 	if err != nil {
 		h.logger.Error("Failed to list remote containers", "serverId", serverID, "error", err)
 		return response.ServerError(c, fiber.StatusInternalServerError, "Failed to list containers from remote server")
 	}
 
+	user := GetUserFromContext(c)
+
 	result := make([]ContainerResponse, 0, len(containers))
 	for _, ct := range containers {
+		labels := ct.Labels
+		if labels == nil {
+			labels = map[string]string{}
+		}
+
+		if user != nil && !user.IsAdmin() {
+			appName := labels[docker.LabelPaasDeployApp]
+			if _, err := h.resolveOwnedAppFromLabel(user, appName, serverID); err != nil {
+				continue
+			}
+		}
+
 		ports := make([]ContainerPortResponse, 0, len(ct.Ports))
 		for _, p := range ct.Ports {
 			ports = append(ports, ContainerPortResponse{
@@ -185,11 +264,6 @@ func (h *ContainerHandler) listRemoteContainers(c *fiber.Ctx, serverID string, a
 				PublicPort:  int(p.HostPort),
 				Type:        p.Protocol,
 			})
-		}
-
-		labels := ct.Labels
-		if labels == nil {
-			labels = map[string]string{}
 		}
 
 		isManaged := false
@@ -231,6 +305,15 @@ func (h *ContainerHandler) listRemoteContainers(c *fiber.Ctx, serverID string, a
 
 func (h *ContainerHandler) GetContainer(c *fiber.Ctx) error {
 	id := c.Params("id")
+	serverID := c.Query("serverId", "")
+
+	if err := RequireAdminForLocal(c, serverID); err != nil {
+		return err
+	}
+
+	if serverID != "" {
+		return h.getRemoteContainer(c, serverID, id)
+	}
 
 	container, err := h.docker.GetContainerDetails(c.Context(), id)
 	if err != nil {
@@ -239,6 +322,55 @@ func (h *ContainerHandler) GetContainer(c *fiber.Ctx) error {
 	}
 
 	return response.OK(c, h.toContainerResponse(*container))
+}
+
+func (h *ContainerHandler) getRemoteContainer(c *fiber.Ctx, serverID, containerID string) error {
+	user := GetUserFromContext(c)
+	ct, _, err := h.resolveRemoteManagedContainer(c.Context(), user, containerID, serverID)
+	if err != nil {
+		return respondRemoteContainerAuthError(c, err)
+	}
+		ports := make([]ContainerPortResponse, 0, len(ct.Ports))
+		for _, p := range ct.Ports {
+			ports = append(ports, ContainerPortResponse{
+				PrivatePort: int(p.ContainerPort),
+				PublicPort:  int(p.HostPort),
+				Type:        p.Protocol,
+			})
+		}
+		labels := ct.Labels
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		networks := ct.Networks
+		if networks == nil {
+			networks = []string{}
+		}
+		mounts := make([]ContainerMountResponse, 0, len(ct.Mounts))
+		for _, m := range ct.Mounts {
+			mounts = append(mounts, ContainerMountResponse{
+				Type:        m.Type,
+				Source:      m.Source,
+				Destination: m.Destination,
+				ReadOnly:    m.ReadOnly,
+			})
+		}
+		isManaged := false
+		if _, ok := labels[docker.LabelPaasDeployApp]; ok {
+			isManaged = true
+		}
+		return response.OK(c, ContainerResponse{
+			ID:                  ct.Id,
+			Name:                ct.Name,
+			Image:               ct.Image,
+			State:               ct.State,
+			Status:              ct.Status,
+			Ports:               ports,
+			Labels:              labels,
+			Networks:            networks,
+			Mounts:              mounts,
+			IsFlowDeployManaged: isManaged,
+		})
 }
 
 func (h *ContainerHandler) toContainerResponse(container docker.ContainerInfo) ContainerResponse {

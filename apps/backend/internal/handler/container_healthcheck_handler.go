@@ -63,12 +63,15 @@ func (h *ContainerHandler) RunContainerHealthcheck(c *fiber.Ctx) error {
 }
 
 func (h *ContainerHandler) runRemoteHealthcheck(c *fiber.Ctx, serverID, containerID string) error {
+	if err := h.authorizeRemoteContainer(c, containerID, serverID); err != nil {
+		return err
+	}
 	host, err := h.resolveServerHost(serverID, GetUserFromContext(c).ID)
 	if err != nil {
 		return response.ServerError(c, fiber.StatusInternalServerError, MsgServerNotFound)
 	}
 
-	resp, err := h.agentClient.RunContainerHealthcheck(c.Context(), host, h.agentPort, containerID)
+	resp, err := h.remoteRunContainerHealthcheck(c.Context(), host, containerID)
 	if err != nil {
 		h.logger.Error("Failed to run healthcheck on remote container", "id", containerID, "serverId", serverID, "error", err)
 		if isUnimplementedAgentErr(err) {
