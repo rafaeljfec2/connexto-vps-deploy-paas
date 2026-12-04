@@ -16,7 +16,7 @@ export function useRedeploy() {
     mutationFn: ({ appId, commitSha }: { appId: string; commitSha?: string }) =>
       api.deployments.redeploy(appId, commitSha),
     onSuccess: (_, { appId }) => {
-      queryClient.invalidateQueries({ queryKey: ["deployments", appId] });
+      // Deployments list is updated by SSE QUEUED/RUNNING/SUCCESS/FAILED.
       queryClient.invalidateQueries({ queryKey: ["app", appId] });
     },
   });
@@ -28,7 +28,7 @@ export function useRollback() {
   return useMutation({
     mutationFn: (appId: string) => api.deployments.rollback(appId),
     onSuccess: (_, appId) => {
-      queryClient.invalidateQueries({ queryKey: ["deployments", appId] });
+      // Deployments list is updated by SSE QUEUED/RUNNING/SUCCESS/FAILED.
       queryClient.invalidateQueries({ queryKey: ["app", appId] });
     },
   });

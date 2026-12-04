@@ -75,5 +75,6 @@ type Application struct {
 	CleanupHandler         *handler.CleanupHandler
 	ContainerSSLHandler    *handler.ContainerSSLHandler
 	ServerRepo             domain.ServerRepository
+	DeploymentRepo         domain.DeploymentRepository
 	AgentClient            *agentclient.AgentClient
 }

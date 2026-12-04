@@ -42,6 +42,9 @@ export interface SSEEvent {
   readonly step?: string;
   readonly status?: string;
   readonly message?: string;
+  readonly commitSha?: string;
+  readonly commitMessage?: string;
+  readonly createdAt?: string;
   readonly health?: HealthStatus;
   readonly stats?: ContainerStats;
   readonly systemStats?: ServerStats;

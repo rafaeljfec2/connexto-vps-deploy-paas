@@ -169,6 +169,7 @@ func InitializeApplication() (*Application, func(), error) {
 		CleanupHandler:         cleanupHandler,
 		ContainerSSLHandler:    containerSSLHandler,
 		ServerRepo:             postgresServerRepository,
+		DeploymentRepo:         postgresDeploymentRepository,
 		AgentClient:            agentClient,
 	}
 	return application, func() {
