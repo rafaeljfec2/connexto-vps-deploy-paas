@@ -3,8 +3,10 @@
     "flowdeploy": {
       "command": "go",
       "args": [
+        "-C",
+        "${workspaceFolder}/apps/mcp",
         "run",
-        "./apps/mcp/cmd/flowdeploy-mcp",
+        "${workspaceFolder}/apps/mcp/cmd/flowdeploy-mcp",
         "--stdio"
       ],
       "env": {
