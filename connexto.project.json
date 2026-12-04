@@ -1,0 +1,40 @@
+{
+  "project": {
+    "name": "rafaeljfec2-connexto-vps-deploy-paas",
+    "language": "go-typescript",
+    "framework": "fiber-react"
+  },
+  "commands": {
+    "install": null,
+    "test": "bash -lc 'export GOTOOLCHAIN=go1.25.5; cd apps/backend && go test ./internal/handler/... && cd ../.. && pnpm --filter @paasdeploy/frontend exec vitest run src/hooks/__tests__/apply-deploy-sse-event.test.ts'",
+    "lint": "pnpm run lint:go-quick",
+    "typecheck": "pnpm run typecheck:frontend",
+    "build": null,
+    "implement": null
+  },
+  "quality": {
+    "require_tests": true,
+    "require_lint": true,
+    "require_typecheck": true,
+    "require_build": false,
+    "max_validate_attempts": 3,
+    "command_timeout_seconds": 300
+  },
+  "git": {
+    "base_branch": "main",
+    "isolated_branch": true,
+    "allow_commit": false
+  },
+  "memory": {
+    "enabled": true,
+    "workspace": "default",
+    "project": "rafaeljfec2-connexto-vps-deploy-paas"
+  },
+  "workflow": {
+    "max_review_rounds": 3,
+    "developer_command": null,
+    "judge_command": null,
+    "memory_write_command": null,
+    "memory_read_command": null
+  }
+}
