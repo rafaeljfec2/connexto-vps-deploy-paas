@@ -169,7 +169,7 @@ func TestSSEHandler_EmitDeliversEventToSubscribedClient(t *testing.T) {
 	h.clients[clientID] = ch
 	h.mu.Unlock()
 
-	h.EmitDeployRunning("deploy-A", "app-B")
+	h.EmitDeployRunning("deploy-A", "app-B", DeployLifecycleMeta{})
 
 	select {
 	case got := <-ch:
@@ -190,15 +190,37 @@ func TestSSEHandler_EmitDeployQueued(t *testing.T) {
 	h.clients[clientID] = ch
 	h.mu.Unlock()
 
-	h.EmitDeployQueued("deploy-Q", "app-Q")
+	createdAt := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	h.EmitDeployQueued("deploy-Q", "app-Q", DeployLifecycleMeta{
+		CommitSHA:     "abc1234",
+		CommitMessage: "Manual deploy triggered",
+		CreatedAt:     createdAt,
+	})
 
 	select {
 	case got := <-ch:
 		if got.Type != "QUEUED" || got.DeployID != "deploy-Q" || got.AppID != "app-Q" {
 			t.Errorf("unexpected event delivered: %+v", got)
 		}
+		if got.CommitSHA != "abc1234" || got.CommitMessage != "Manual deploy triggered" {
+			t.Errorf("expected commit metadata on QUEUED event, got sha=%q msg=%q", got.CommitSHA, got.CommitMessage)
+		}
+		if got.CreatedAt == "" {
+			t.Errorf("expected createdAt on QUEUED event")
+		}
 		if sseEventName(got.Type) != "deploy" {
 			t.Errorf("QUEUED should map to SSE event name deploy, got %q", sseEventName(got.Type))
+		}
+		data, err := json.Marshal(got)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		body := string(data)
+		if !strings.Contains(body, `"commitSha":"abc1234"`) {
+			t.Errorf("JSON missing commitSha: %s", body)
+		}
+		if !strings.Contains(body, `"commitMessage":"Manual deploy triggered"`) {
+			t.Errorf("JSON missing commitMessage: %s", body)
 		}
 	case <-time.After(250 * time.Millisecond):
 		t.Fatal("expected QUEUED event within 250ms")
@@ -208,8 +230,8 @@ func TestSSEHandler_EmitDeployQueued(t *testing.T) {
 func TestSSEHandler_SendRecentEvents_ReplaysBufferedEvents(t *testing.T) {
 	h, _ := newTestSSEHandler(t, time.Second)
 
-	h.EmitDeployRunning("d-old-1", "a-old")
-	h.EmitDeploySuccess("d-old-1", "a-old")
+	h.EmitDeployRunning("d-old-1", "a-old", DeployLifecycleMeta{})
+	h.EmitDeploySuccess("d-old-1", "a-old", DeployLifecycleMeta{})
 
 	var buf bytes.Buffer
 	w := bufio.NewWriter(&buf)

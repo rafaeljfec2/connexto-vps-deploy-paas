@@ -70,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Cursor MCP config starts the FlowDeploy server from the Go module.** `.cursor/mcp.json` runs `go -C ${workspaceFolder}/apps/mcp run ${workspaceFolder}/apps/mcp/cmd/flowdeploy-mcp --stdio`. The repository root has no `go.mod`, and Cursor rewrites a `./` argument to the workspace root, so a relative package path exited with `cannot find main module` or `stat <repo>/cmd/flowdeploy-mcp: directory not found` before the stdio handshake.
+
 - **Deploy RPC waits for agent reconnect under TransientFailure; mutate RPCs are not auto-retried.** `ExecuteDeploy` uses `grpc.WaitForReady(true)` (bounded by the deploy context). The unary retry denylist now covers create/mutate/destructive agent RPCs (restart/stop/start/remove/prune/create/connect/update/SSL). SSE lifecycle events (`QUEUED`/`RUNNING`/`SUCCESS`/`FAILED`) block instead of silently dropping when the notifier buffer is full; log/health/stats still drop with a warning.
 
 - **Remote agent gRPC pool no longer drops in-flight deploys on transient link blips.** Shared connections are refcounted (soft-close), `TransientFailure` is no longer treated as dead, client keepalive/dial backoff is less aggressive, and unary retries skip `ExecuteDeploy` so a mid-build disconnect cannot start a duplicate deploy. Dashboard now receives SSE `QUEUED` as soon as a webhook or manual deploy is enqueued (before `RUNNING`).

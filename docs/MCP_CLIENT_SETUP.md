@@ -60,14 +60,22 @@ The token is sent on every backend call as `Authorization: Bearer pdp_live_...`.
 
 ## Cursor
 
-The repository ships [`/.cursor/mcp.json`](../.cursor/mcp.json) at the workspace root. Edit it once to set your token (or define `FLOWDEPLOY_TOKEN` in your shell):
+The repository ships [`/.cursor/mcp.json`](../.cursor/mcp.json) at the workspace root. Edit it once to set your token (or define `FLOWDEPLOY_TOKEN` in your shell).
+
+Cursor rewrites a `./` argument to an absolute path under the workspace root before `go` starts. Combined with `-C`, that made `go` look for `<repo>/cmd/flowdeploy-mcp` and exit with `stat ...: directory not found`. The package path and the `-C` directory are therefore absolute, via `${workspaceFolder}` (`-C` must be the first flag, before `run`):
 
 ```json
 {
   "mcpServers": {
     "flowdeploy": {
       "command": "go",
-      "args": ["run", "./apps/mcp/cmd/flowdeploy-mcp", "--stdio"],
+      "args": [
+        "-C",
+        "${workspaceFolder}/apps/mcp",
+        "run",
+        "${workspaceFolder}/apps/mcp/cmd/flowdeploy-mcp",
+        "--stdio"
+      ],
       "env": {
         "FLOWDEPLOY_BACKEND_URL": "http://localhost:8080",
         "FLOWDEPLOY_TOKEN": "pdp_live_...",
@@ -161,12 +169,12 @@ Write tools require scope `deploy` (or `config:write` for env vars):
 
 ## Smoke test
 
-Without an MCP client, you can exercise the server using `mcp-inspector` or any MCP-aware client. Quick connectivity check from a shell:
+Without an MCP client, you can exercise the server using `mcp-inspector` or any MCP-aware client. Quick connectivity check from the repository root (`-C` is relative to that directory):
 
 ```bash
 export FLOWDEPLOY_BACKEND_URL=http://localhost:8080
 export FLOWDEPLOY_TOKEN=pdp_live_...
-echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0.0"}}}' | go run ./apps/mcp/cmd/flowdeploy-mcp --stdio
+echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0.0"}}}' | go run -C apps/mcp ./cmd/flowdeploy-mcp --stdio
 ```
 
 You should see a JSON-RPC response containing `serverInfo.name = "flowdeploy"`.

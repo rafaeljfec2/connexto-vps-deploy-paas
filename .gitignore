@@ -61,6 +61,9 @@ pnpm-debug.log*
 # Docker
 .docker/
 
+# Connexto workflow runs
+.connexto/
+
 # Temporary
 tmp/
 temp/

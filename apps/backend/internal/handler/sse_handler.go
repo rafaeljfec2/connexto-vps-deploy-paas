@@ -42,18 +42,21 @@ type SSESystemStats struct {
 }
 
 type SSEEvent struct {
-	Type        string             `json:"type"`
-	DeployID    string             `json:"deployId,omitempty"`
-	AppID       string             `json:"appId,omitempty"`
-	ServerID    string             `json:"serverId,omitempty"`
-	Step        string             `json:"step,omitempty"`
-	Status      string             `json:"status,omitempty"`
-	Message     string             `json:"message,omitempty"`
-	Health      *SSEHealthStatus   `json:"health,omitempty"`
-	Stats       *SSEContainerStats `json:"stats,omitempty"`
-	SystemStats *SSESystemStats    `json:"systemStats,omitempty"`
-	Resource    string             `json:"resource,omitempty"`
-	Timestamp   time.Time          `json:"timestamp"`
+	Type          string             `json:"type"`
+	DeployID      string             `json:"deployId,omitempty"`
+	AppID         string             `json:"appId,omitempty"`
+	ServerID      string             `json:"serverId,omitempty"`
+	Step          string             `json:"step,omitempty"`
+	Status        string             `json:"status,omitempty"`
+	Message       string             `json:"message,omitempty"`
+	CommitSHA     string             `json:"commitSha,omitempty"`
+	CommitMessage string             `json:"commitMessage,omitempty"`
+	CreatedAt     string             `json:"createdAt,omitempty"`
+	Health        *SSEHealthStatus   `json:"health,omitempty"`
+	Stats         *SSEContainerStats `json:"stats,omitempty"`
+	SystemStats   *SSESystemStats    `json:"systemStats,omitempty"`
+	Resource      string             `json:"resource,omitempty"`
+	Timestamp     time.Time          `json:"timestamp"`
 }
 
 type SSEHandler struct {
@@ -195,137 +198,6 @@ func (h *SSEHandler) Emit(event SSEEvent) {
 	}
 }
 
-func (h *SSEHandler) EmitDeployQueued(deployID, appID string) {
-	h.Emit(SSEEvent{
-		Type:     "QUEUED",
-		DeployID: deployID,
-		AppID:    appID,
-	})
-}
-
-func (h *SSEHandler) EmitDeployRunning(deployID, appID string) {
-	h.Emit(SSEEvent{
-		Type:     "RUNNING",
-		DeployID: deployID,
-		AppID:    appID,
-	})
-}
-
-func (h *SSEHandler) EmitDeploySuccess(deployID, appID string) {
-	h.Emit(SSEEvent{
-		Type:     "SUCCESS",
-		DeployID: deployID,
-		AppID:    appID,
-	})
-}
-
-func (h *SSEHandler) EmitDeployFailed(deployID, appID, message string) {
-	h.Emit(SSEEvent{
-		Type:     "FAILED",
-		DeployID: deployID,
-		AppID:    appID,
-		Message:  message,
-	})
-}
-
-func (h *SSEHandler) EmitLog(deployID, appID, message string) {
-	h.Emit(SSEEvent{
-		Type:     "LOG",
-		DeployID: deployID,
-		AppID:    appID,
-		Message:  message,
-	})
-}
-
-func (h *SSEHandler) EmitHealth(appID string, health SSEHealthStatus) {
-	h.Emit(SSEEvent{
-		Type:   "HEALTH",
-		AppID:  appID,
-		Health: &health,
-	})
-}
-
-func (h *SSEHandler) EmitStats(appID string, stats SSEContainerStats) {
-	h.Emit(SSEEvent{
-		Type:  "STATS",
-		AppID: appID,
-		Stats: &stats,
-	})
-}
-
-func (h *SSEHandler) EmitProvisionStep(serverID, step, status, message string) {
-	h.Emit(SSEEvent{
-		Type:     "PROVISION_STEP",
-		ServerID: serverID,
-		Step:     step,
-		Status:   status,
-		Message:  message,
-	})
-}
-
-func (h *SSEHandler) EmitProvisionLog(serverID, message string) {
-	h.Emit(SSEEvent{
-		Type:     "PROVISION_LOG",
-		ServerID: serverID,
-		Message:  message,
-	})
-}
-
-func (h *SSEHandler) EmitProvisionCompleted(serverID string) {
-	h.Emit(SSEEvent{
-		Type:     "PROVISION_COMPLETED",
-		ServerID: serverID,
-	})
-}
-
-func (h *SSEHandler) EmitProvisionFailed(serverID, message string) {
-	h.Emit(SSEEvent{
-		Type:     "PROVISION_FAILED",
-		ServerID: serverID,
-		Message:  message,
-	})
-}
-
-func (h *SSEHandler) EmitAgentUpdateEnqueued(serverID string) {
-	h.Emit(SSEEvent{
-		Type:     "AGENT_UPDATE_STEP",
-		ServerID: serverID,
-		Step:     "enqueued",
-		Status:   "running",
-		Message:  "Update command enqueued",
-	})
-}
-
-func (h *SSEHandler) NotifyUpdateDelivered(serverID string) {
-	h.Emit(SSEEvent{
-		Type:     "AGENT_UPDATE_STEP",
-		ServerID: serverID,
-		Step:     "delivered",
-		Status:   "running",
-		Message:  "Command delivered to agent",
-	})
-}
-
-func (h *SSEHandler) NotifyUpdateCompleted(serverID, newVersion string) {
-	h.Emit(SSEEvent{
-		Type:     "AGENT_UPDATE_STEP",
-		ServerID: serverID,
-		Step:     "updated",
-		Status:   "ok",
-		Message:  newVersion,
-	})
-}
-
-func (h *SSEHandler) EmitAgentUpdateError(serverID, message string) {
-	h.Emit(SSEEvent{
-		Type:     "AGENT_UPDATE_STEP",
-		ServerID: serverID,
-		Step:     "error",
-		Status:   "error",
-		Message:  message,
-	})
-}
-
 func (h *SSEHandler) sendRecentEvents(w *bufio.Writer) {
 	h.bufMu.RLock()
 	events := make([]SSEEvent, len(h.eventBuf))
@@ -365,36 +237,6 @@ func sseEventName(eventType string) string {
 	default:
 		return "deploy"
 	}
-}
-
-func (h *SSEHandler) EmitSystemStats(stats SSESystemStats) {
-	h.Emit(SSEEvent{
-		Type:        "SYSTEM_STATS",
-		SystemStats: &stats,
-	})
-}
-
-func (h *SSEHandler) EmitServerStats(serverID string, stats SSESystemStats) {
-	h.Emit(SSEEvent{
-		Type:        "SERVER_STATS",
-		ServerID:    serverID,
-		SystemStats: &stats,
-	})
-}
-
-func (h *SSEHandler) EmitInvalidate(resource string) {
-	h.Emit(SSEEvent{
-		Type:     "INVALIDATE",
-		Resource: resource,
-	})
-}
-
-func (h *SSEHandler) EmitInvalidateForServer(serverID, resource string) {
-	h.Emit(SSEEvent{
-		Type:     "INVALIDATE",
-		ServerID: serverID,
-		Resource: resource,
-	})
 }
 
 func (h *SSEHandler) ClientCount() int {
